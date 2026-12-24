@@ -20,6 +20,7 @@ if __name__ == "__main__":
 
 import psutil
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from PIL import ImageGrab
 
 # ---------------------------------------------------------------------------
@@ -90,9 +91,13 @@ user32.SendInput.restype = wintypes.UINT
 
 
 def _send(*inputs: INPUT) -> None:
+    # 前景是管理員視窗時，SendInput 會回報成功但輸入被默默丟棄，所以要先檢查
+    if blocked := _elevation_problem():
+        raise ToolError(blocked)
     arr = (INPUT * len(inputs))(*inputs)
     if user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT)) != len(inputs):
-        raise ctypes.WinError(ctypes.get_last_error())
+        env = _environment()
+        raise ToolError("Windows 拒絕了模擬輸入。" + "；".join(env["problems"]) + f" 環境：{env}")
 
 
 def _mouse(flags: int, data: int = 0) -> INPUT:
@@ -125,7 +130,7 @@ EXTENDED = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x
 def _vk(name: str) -> int:
     k = name.strip().lower()
     if k not in VK:
-        raise ValueError(f"未知按鍵: {name!r}。可用: {', '.join(sorted(VK))}")
+        raise ToolError(f"未知按鍵: {name!r}。可用: {', '.join(sorted(VK))}")
     return VK[k]
 
 
@@ -185,15 +190,126 @@ def _windows() -> list[dict]:
 def _find_window(hwnd: int | None, title: str | None) -> int:
     if hwnd:
         if not user32.IsWindow(hwnd):
-            raise ValueError(f"hwnd {hwnd} 不存在")
+            raise ToolError(f"hwnd {hwnd} 不存在")
         return hwnd
     if title:
         t = title.lower()
         for w in _windows():
             if t in w["title"].lower():
                 return w["hwnd"]
-        raise ValueError(f"找不到標題包含 {title!r} 的視窗")
-    raise ValueError("請提供 hwnd 或 title")
+        raise ToolError(f"找不到標題包含 {title!r} 的視窗")
+    raise ToolError("請提供 hwnd 或 title")
+
+
+# ---------------------------------------------------------------------------
+# Cursor helpers / diagnostics
+# ---------------------------------------------------------------------------
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+MOUSEEVENTF_ABSOLUTE = 0x8000
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+user32.OpenInputDesktop.restype = wintypes.HANDLE
+user32.CloseDesktop.argtypes = (wintypes.HANDLE,)
+
+
+def _cursor() -> tuple[int, int] | None:
+    p = wintypes.POINT()
+    return (p.x, p.y) if user32.GetCursorPos(ctypes.byref(p)) else None
+
+
+def _virtual_screen() -> tuple[int, int, int, int]:
+    left, top, width, height = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    return left, top, width, height
+
+
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+advapi32.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+advapi32.GetTokenInformation.argtypes = (
+    wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+
+
+def _is_elevated(pid: int) -> bool | None:
+    """程序是否以系統管理員身分執行；無法判斷時回傳 None。"""
+    proc = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not proc:
+        return None
+    token = wintypes.HANDLE()
+    try:
+        if not advapi32.OpenProcessToken(proc, 0x0008, ctypes.byref(token)):
+            # 一般權限無法讀取較高權限程序的 token
+            return True if ctypes.get_last_error() == 5 else None
+        value, size = wintypes.DWORD(), wintypes.DWORD()
+        ok = advapi32.GetTokenInformation(token, 20, ctypes.byref(value), 4, ctypes.byref(size))
+        return bool(value.value) if ok else None
+    finally:
+        if token:
+            kernel32.CloseHandle(token)
+        kernel32.CloseHandle(proc)
+
+
+def _elevation_problem() -> str | None:
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd or ctypes.windll.shell32.IsUserAnAdmin() or not _is_elevated(_pid(hwnd)):
+        return None
+    return (f"前景視窗「{_title(hwnd)}」以系統管理員身分執行，但 server 沒有，Windows 會擋下模擬輸入；"
+            "請用 focus_window 切換到其他視窗，或以系統管理員身分啟動 MCP client")
+
+
+def _environment() -> dict:
+    session = wintypes.DWORD()
+    kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    desktop = user32.OpenInputDesktop(0, False, 0x0001)
+    if desktop:
+        user32.CloseDesktop(desktop)
+    problems = []
+    if session.value == 0:
+        problems.append("server 在 Session 0（服務 / SSH / 排程）執行，碰不到使用者桌面；請在登入的桌面中啟動 MCP client")
+    elif not desktop:
+        problems.append("無法存取目前桌面：螢幕可能已鎖定、正顯示 UAC 提示，或遠端桌面已中斷連線")
+    admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    hwnd = user32.GetForegroundWindow()
+    elevated = _is_elevated(_pid(hwnd)) if hwnd else None
+    if blocked := _elevation_problem():
+        problems.append(blocked)
+    return {
+        "session_id": session.value,
+        "foreground_window": _title(hwnd) if hwnd else None,
+        "foreground_is_admin": elevated,
+        "input_desktop_accessible": bool(desktop),
+        "remote_desktop": bool(user32.GetSystemMetrics(0x1000)),
+        "server_is_admin": admin,
+        "problems": problems,
+    }
+
+
+def _move_to(x: float, y: float) -> tuple[int, int]:
+    """移動游標並確認真的到位；失敗時丟出含原因的錯誤，不假裝成功。"""
+    x, y = round(x), round(y)
+    left, top, width, height = _virtual_screen()
+    if not (left <= x < left + width and top <= y < top + height):
+        raise ToolError(f"({x}, {y}) 超出螢幕範圍：left={left}, top={top}, width={width}, height={height}")
+
+    def arrived() -> bool:
+        pos = _cursor()
+        return pos is not None and abs(pos[0] - x) <= 2 and abs(pos[1] - y) <= 2
+
+    user32.SetCursorPos(x, y)
+    if arrived():
+        return x, y
+    # 備援：改用 SendInput 絕對座標
+    move = _mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)
+    move.mi.dx = round((x - left) * 65535 / max(1, width - 1))
+    move.mi.dy = round((y - top) * 65535 / max(1, height - 1))
+    user32.SendInput(1, ctypes.byref(move), ctypes.sizeof(INPUT))
+    time.sleep(0.03)
+    if arrived():
+        return x, y
+    env = _environment()
+    reason = "；".join(env["problems"]) or "可能是使用者正在移動滑鼠，或前景程式鎖住了游標"
+    raise ToolError(f"滑鼠沒有移到 ({x}, {y})，目前在 {_cursor()}。{reason}。環境：{env}")
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +332,25 @@ def get_screen_info() -> dict:
         },
         "cursor": {"x": p.x, "y": p.y},
     }
+
+
+@mcp.tool()
+def diagnose() -> dict:
+    """檢查為什麼無法控制滑鼠/鍵盤：桌面 session、是否鎖定、遠端桌面、權限，並實際微移滑鼠測試（會移回原位）。"""
+    env = _environment()
+    start = _cursor()
+    if start is None:
+        env["mouse_move_ok"] = False
+        return env
+    left, _, width, _ = _virtual_screen()
+    try:
+        _move_to(start[0] + (10 if start[0] + 10 < left + width else -10), start[1])
+        _move_to(*start)
+        env["mouse_move_ok"] = True
+    except ToolError as e:
+        env["mouse_move_ok"] = False
+        env["error"] = str(e)
+    return env
 
 
 @mcp.tool()
@@ -263,24 +398,24 @@ _BTN = {
 
 
 @mcp.tool()
-def mouse_move(x: int, y: int) -> str:
-    """把滑鼠移到螢幕座標 (x, y)。"""
-    user32.SetCursorPos(x, y)
+def mouse_move(x: float, y: float) -> str:
+    """把滑鼠移到螢幕座標 (x, y)。小數會四捨五入。失敗時可用 diagnose 找原因。"""
+    x, y = _move_to(x, y)
     return f"moved to ({x}, {y})"
 
 
 @mcp.tool()
 def mouse_click(
-    x: int | None = None,
-    y: int | None = None,
+    x: float | None = None,
+    y: float | None = None,
     button: str = "left",
     clicks: int = 1,
 ) -> str:
     """在 (x, y) 點擊滑鼠；未給座標則在目前位置點擊。button: left/right/middle，clicks=2 為雙擊。"""
     if button not in _BTN:
-        raise ValueError("button 必須是 left / right / middle")
+        raise ToolError("button 必須是 left / right / middle")
     if x is not None and y is not None:
-        user32.SetCursorPos(x, y)
+        x, y = _move_to(x, y)
         time.sleep(0.03)
     down, up = _BTN[button]
     for _ in range(max(1, clicks)):
@@ -290,10 +425,10 @@ def mouse_click(
 
 
 @mcp.tool()
-def mouse_drag(x1: int, y1: int, x2: int, y2: int, button: str = "left", duration: float = 0.3) -> str:
+def mouse_drag(x1: float, y1: float, x2: float, y2: float, button: str = "left", duration: float = 0.3) -> str:
     """從 (x1, y1) 按住拖曳到 (x2, y2)。"""
     down, up = _BTN[button]
-    user32.SetCursorPos(x1, y1)
+    _move_to(x1, y1)
     time.sleep(0.05)
     _send(_mouse(down))
     steps = max(5, int(duration * 60))
@@ -305,10 +440,10 @@ def mouse_drag(x1: int, y1: int, x2: int, y2: int, button: str = "left", duratio
 
 
 @mcp.tool()
-def mouse_scroll(amount: int, x: int | None = None, y: int | None = None, horizontal: bool = False) -> str:
+def mouse_scroll(amount: int, x: float | None = None, y: float | None = None, horizontal: bool = False) -> str:
     """滾動滑鼠滾輪。amount 為格數：正值向上(或向右)，負值向下(或向左)。"""
     if x is not None and y is not None:
-        user32.SetCursorPos(x, y)
+        _move_to(x, y)
     flag = MOUSEEVENTF_HWHEEL if horizontal else MOUSEEVENTF_WHEEL
     _send(_mouse(flag, amount * WHEEL_DELTA))
     return f"scrolled {amount}"
@@ -367,8 +502,19 @@ def focus_window(hwnd: int | None = None, title: str | None = None) -> str:
     if user32.IsIconic(h):
         user32.ShowWindow(h, SW_RESTORE)
     # 送一個 Alt 讓 Windows 允許切換前景視窗
-    _send(_key(0x12), _key(0x12, flags=KEYEVENTF_KEYUP))
+    # （直接呼叫 SendInput：就算目前前景是管理員視窗也要能切走）
+    alt = (INPUT * 2)(_key(0x12), _key(0x12, flags=KEYEVENTF_KEYUP))
+    user32.SendInput(2, alt, ctypes.sizeof(INPUT))
     user32.SetForegroundWindow(h)
+    time.sleep(0.1)
+    if user32.GetForegroundWindow() != h:
+        # 備援：最小化再還原通常能取得前景
+        user32.ShowWindow(h, SW_MINIMIZE)
+        user32.ShowWindow(h, SW_RESTORE)
+        user32.SetForegroundWindow(h)
+        time.sleep(0.3)
+    if user32.GetForegroundWindow() != h:
+        raise ToolError(f"無法把視窗 {h}（{_title(h)}）帶到前景，Windows 拒絕切換")
     return f"focused {h}: {_title(h)}"
 
 
@@ -386,7 +532,7 @@ def window_action(action: str, hwnd: int | None = None, title: str | None = None
     elif a == "close":
         user32.PostMessageW(h, WM_CLOSE, 0, 0)
     else:
-        raise ValueError("action 必須是 minimize / maximize / restore / close")
+        raise ToolError("action 必須是 minimize / maximize / restore / close")
     return f"{a} {h}"
 
 
@@ -441,7 +587,7 @@ def kill_process(pid: int | None = None, name: str | None = None, force: bool = 
     elif name:
         targets = [p for p in psutil.process_iter(["name"]) if (p.info["name"] or "").lower() == name.lower()]
     if not targets:
-        raise ValueError("找不到符合的程序")
+        raise ToolError("找不到符合的程序")
     for p in targets:
         p.kill() if force else p.terminate()
     return f"{'killed' if force else 'terminated'} {[p.pid for p in targets]}"
@@ -474,7 +620,7 @@ def set_clipboard(text: str) -> str:
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     if p.returncode:
-        raise RuntimeError(p.stderr)
+        raise ToolError(p.stderr)
     return f"clipboard set ({len(text)} chars)"
 
 

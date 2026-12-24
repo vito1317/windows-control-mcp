@@ -13,6 +13,15 @@ git clone https://github.com/vito1317/windows-control-mcp.git "$HOME\windows-con
 完成後會印出 MCP 設定 JSON，貼到你的 MCP client 即可。
 若 client 的命令列支援 `mcp add <name> -s user <command> <args>`，在指令最後加上 `-Register <cli 名稱>` 會自動註冊。
 
+## 滑鼠或鍵盤沒有反應？
+
+請 AI 執行 `diagnose` 工具，它會實際測試並指出原因。最常見的是**前景視窗以系統管理員身分執行**（例如工作管理員、部分安裝程式），Windows 會擋下一般權限程式的模擬輸入。解法：
+
+- 切換到一般視窗再操作，或
+- 完全關閉 MCP client，再對它按右鍵選「以系統管理員身分執行」（server 會繼承權限，AI 也會因此擁有管理員權限，請謹慎使用）。
+
+螢幕鎖定、UAC 提示畫面、遠端桌面中斷連線，或透過 SSH / 服務啟動時，也無法控制。
+
 ## 自動更新
 
 每次啟動時會在背景檢查本 repo，有新版就自動更新，**下次啟動生效**；`requirements.txt` 有變動時，也會在下次啟動時安裝套件。

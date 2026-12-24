@@ -15,7 +15,8 @@ e.bind("<Return>",done); r.after(30000,r.destroy); r.mainloop()
 '''
 
 async def main():
-    async with stdio_client(StdioServerParameters(command=sys.executable, args=[SERVER])) as (rd, wr):
+    async with stdio_client(StdioServerParameters(command=sys.executable, args=[SERVER],
+                                                  env={"WINDOWS_CONTROL_AUTO_UPDATE": "0"})) as (rd, wr):
         async with ClientSession(rd, wr) as s:
             await s.initialize()
             print("tools:", len((await s.list_tools()).tools))

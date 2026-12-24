@@ -27,7 +27,7 @@ if (-not (Test-Path $venvPy)) {
 }
 
 Write-Host '安裝套件...'
-& $venvPy -m pip install -q --disable-pip-version-check -r (Join-Path $root 'requirements.txt')
+& $venvPy (Join-Path $root 'updater.py')
 if ($LASTEXITCODE -ne 0) { throw '安裝套件失敗' }
 
 & $venvPy -c 'import sys; sys.path.insert(0, sys.argv[1]); import server' $root

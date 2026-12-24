@@ -13,6 +13,11 @@ import subprocess
 import time
 from ctypes import wintypes
 
+import updater
+
+if __name__ == "__main__":
+    updater.startup()  # 必須在載入第三方套件前執行
+
 import psutil
 from mcp.server.mcpserver import Image, MCPServer
 from PIL import ImageGrab
@@ -488,4 +493,6 @@ def wait(seconds: float) -> str:
 
 
 if __name__ == "__main__":
+    if updater.enabled():
+        updater.start_background_update()
     mcp.run()

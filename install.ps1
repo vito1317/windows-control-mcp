@@ -1,5 +1,6 @@
 ﻿# Windows Control MCP 一鍵安裝：建立虛擬環境、安裝套件，並可選擇註冊到 MCP client。
 #   .\install.ps1                    只安裝，並印出 MCP 設定 JSON
+#   .\install.ps1 -Register codex    安裝並註冊到 Codex CLI
 #   .\install.ps1 -Register <cli>    另外執行 <cli> mcp add 完成註冊
 param([string]$Register)
 
@@ -34,7 +35,13 @@ if ($LASTEXITCODE -ne 0) { throw '安裝套件失敗' }
 if ($LASTEXITCODE -ne 0) { throw 'server.py 無法載入' }
 
 if ($Register) {
-    & $Register mcp add windows-control -s user $venvPy $server
+    # Codex 沒有 -s 選項，且指令前必須有 --
+    if ([IO.Path]::GetFileNameWithoutExtension($Register) -eq 'codex') {
+        $mcpArgs = @('mcp', 'add', 'windows-control', '--', $venvPy, $server)
+    } else {
+        $mcpArgs = @('mcp', 'add', 'windows-control', '-s', 'user', $venvPy, $server)
+    }
+    & $Register @mcpArgs
     if ($LASTEXITCODE -ne 0) { throw '註冊失敗（若已註冊過 windows-control，請先移除再重試）' }
     Write-Host '安裝並註冊完成，請重新啟動 MCP client。' -ForegroundColor Green
 } else {

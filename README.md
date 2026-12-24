@@ -13,6 +13,22 @@ git clone https://github.com/vito1317/windows-control-mcp.git "$HOME\windows-con
 ```
 
 完成後會印出 MCP 設定 JSON，貼到你的 MCP client 即可。
+### Codex CLI
+
+安裝並直接註冊到 Codex（需先安裝 Codex CLI）：
+
+```powershell
+git clone https://github.com/vito1317/windows-control-mcp.git "$HOME\windows-control-mcp"; powershell -ExecutionPolicy Bypass -File "$HOME\windows-control-mcp\install.ps1" -Register codex
+```
+
+已經下載過的話，只要執行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$HOME\windows-control-mcp\install.ps1" -Register codex
+```
+
+### 其他 client
+
 若 client 的命令列支援 `mcp add <name> -s user <command> <args>`，在指令最後加上 `-Register <cli 名稱>` 會自動註冊。
 
 ## 讀取畫面

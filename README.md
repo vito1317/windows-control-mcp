@@ -1,6 +1,8 @@
 # Windows Control MCP
 
-讓 MCP client 操作 Windows：截圖、滑鼠、鍵盤、視窗、程序、剪貼簿與 PowerShell。
+讓 MCP client 操作 Windows：截圖、讀取畫面文字、滑鼠、鍵盤、視窗、程序、剪貼簿與 PowerShell。
+
+![操作特效示範](docs/demo.gif)
 
 ## 一鍵安裝
 
@@ -13,12 +15,31 @@ git clone https://github.com/vito1317/windows-control-mcp.git "$HOME\windows-con
 完成後會印出 MCP 設定 JSON，貼到你的 MCP client 即可。
 若 client 的命令列支援 `mcp add <name> -s user <command> <args>`，在指令最後加上 `-Register <cli 名稱>` 會自動註冊。
 
+## 讀取畫面
+
+- `read_window`：讀取視窗內的文字、按鈕、輸入框與座標，最快也最精準（不會讀出密碼欄位）。
+- `ocr_screen`：用 Windows 內建 OCR 辨識畫面上的文字，適合讀不到控制項的程式。
+- `screenshot`：直接擷取畫面給 AI 看。
+
+## 操作特效
+
+AI 操作時會顯示游標拖尾、點擊漣漪、捲動箭頭與按鍵提示。特效不會擋住點擊，也不會出現在截圖中；輸入文字時只顯示字數。
+若要停用，在 MCP 設定的 `env` 加上 `"WINDOWS_CONTROL_EFFECTS": "0"`；想錄進影片則加上 `"WINDOWS_CONTROL_EFFECTS_CAPTURE": "1"`。
+
+## 管理員權限：只需授權一次
+
+需要操作以管理員身分執行的視窗時，AI 會呼叫 `request_admin`，跳出**一次** Windows 授權視窗。按「是」之後，直到 MCP server 關閉前都不會再跳。
+
+- 授權後，滑鼠、鍵盤與視窗操作會自動使用管理員權限。
+- `run_powershell` 與 `launch` 只有在 AI 指定 `admin=True` 時才會使用，平常仍是一般權限。
+- 授權等於讓 AI 能以管理員身分控制整台電腦，不需要時請按「否」。
+
 ## 滑鼠或鍵盤沒有反應？
 
 請 AI 執行 `diagnose` 工具，它會實際測試並指出原因。最常見的是**前景視窗以系統管理員身分執行**（例如工作管理員、部分安裝程式），Windows 會擋下一般權限程式的模擬輸入。解法：
 
 - 切換到一般視窗再操作，或
-- 完全關閉 MCP client，再對它按右鍵選「以系統管理員身分執行」（server 會繼承權限，AI 也會因此擁有管理員權限，請謹慎使用）。
+- 讓 AI 呼叫 `request_admin`，授權一次即可。
 
 螢幕鎖定、UAC 提示畫面、遠端桌面中斷連線，或透過 SSH / 服務啟動時，也無法控制。
 

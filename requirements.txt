@@ -1,3 +1,4 @@
 mcp>=2.4,<3
 pillow>=13
 psutil>=7
+comtypes>=1.4

@@ -47,13 +47,21 @@ async def main():
 
             gui = subprocess.Popen([sys.executable, "-c", GUI], stdout=subprocess.PIPE, text=True)
             try:
-                await asyncio.sleep(2)
+                for _ in range(40):  # 等測試視窗出現
+                    await asyncio.sleep(0.25)
+                    if TITLE in "".join(c.text for c in await call("list_windows", filter=TITLE)):
+                        break
                 await call("focus_window", title=TITLE)
                 await call("mouse_click", x=400, y=320)
                 await asyncio.sleep(.3)
                 active = json.loads((await call("get_active_window"))[0].text)
                 assert active["title"] == TITLE, active
                 await call("type_text", text="Hello 你好")
+                win = json.loads((await call("read_window", title=TITLE))[0].text)
+                assert win["window"] == TITLE, win
+                ocr = json.loads((await call("ocr_screen", left=200, top=200, width=420, height=260))[0].text)
+                assert "Hello" in " ".join(line["text"] for line in ocr["lines"]), ocr
+                print("read_window/ocr ok")
                 await call("press_keys", keys="enter")
                 got = await asyncio.to_thread(gui.stdout.readline)
                 assert got.strip() == ascii("Hello 你好"), got

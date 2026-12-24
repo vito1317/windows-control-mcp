@@ -6,30 +6,26 @@
 
 ## 一鍵安裝
 
-需要 Git 與 Python 3.10 以上。在 PowerShell 執行：
+在 PowerShell 貼上一行即可，不需要事先安裝任何東西。
+
+只安裝，完成後會印出 MCP 設定 JSON，貼到你的 MCP client：
 
 ```powershell
-git clone https://github.com/vito1317/windows-control-mcp.git "$HOME\windows-control-mcp"; powershell -ExecutionPolicy Bypass -File "$HOME\windows-control-mcp\install.ps1"
+irm https://raw.githubusercontent.com/vito1317/windows-control-mcp/main/setup.ps1 | iex
 ```
 
-完成後會印出 MCP 設定 JSON，貼到你的 MCP client 即可。
-### Codex CLI
-
-安裝並直接註冊到 Codex（需先安裝 Codex CLI）：
+安裝並註冊到 Codex（沒有 Codex CLI 也會自動安裝）：
 
 ```powershell
-git clone https://github.com/vito1317/windows-control-mcp.git "$HOME\windows-control-mcp"; powershell -ExecutionPolicy Bypass -File "$HOME\windows-control-mcp\install.ps1" -Register codex
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vito1317/windows-control-mcp/main/setup.ps1))) -Register codex
 ```
 
-已經下載過的話，只要執行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File "$HOME\windows-control-mcp\install.ps1" -Register codex
-```
+腳本會用 winget 補上缺少的 Git 與 Python，下載本專案到 `%USERPROFILE%\windows-control-mcp`，再建立虛擬環境並安裝套件。
+已經裝過時再執行一次，就會更新到最新版。
 
 ### 其他 client
 
-若 client 的命令列支援 `mcp add <name> -s user <command> <args>`，在指令最後加上 `-Register <cli 名稱>` 會自動註冊。
+若 client 的命令列支援 `mcp add <name> -s user <command> <args>`，把上面指令的 `codex` 換成該 cli 名稱即可自動註冊（需先安裝該 client）。
 
 ## 讀取畫面
 
